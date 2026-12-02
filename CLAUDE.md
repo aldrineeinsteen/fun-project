@@ -72,9 +72,10 @@ java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinst
   version into the installed/deployed POMs (`.flattened-pom.xml`, git-ignored). A release passes `-Drevision=X.Y.Z`.
 - Maven groupId is `com.aldrineeinsteen` (the namespace verified on the Central Portal), matching the Java packages.
   1.3.2 alone was published under `io.github.aldrineeinsteen`. Every module POM needs its own `<name>` or Central rejects the bundle.
-- Releases come from a tag, and CI never commits: `gh release create vX.Y.Z --target main --generate-notes` (or push the
-  tag) runs `release.yml`. Its `build` job tests once and attaches the distribution archives + `.sha256` to the release;
-  its `central` job deploys with `-Pmaven-central`. `workflow_dispatch` with the tag re-runs only the Central deploy.
+- Releases come from a tag, and CI never commits: `git tag vX.Y.Z && git push origin vX.Y.Z` on `main` runs
+  `release.yml`. Its `build` job tests once and, only if that passes, publishes the GitHub Release with the distribution
+  archives + `.sha256`; its `central` job deploys with `-Pmaven-central`. Push the tag; don't use `gh release create`,
+  which publishes before the tests run (a failure leaves an empty "latest" release, which the launchers download). `workflow_dispatch` with the tag re-runs only the Central deploy.
   Tags before 1.3.4 were `fun-project-X.Y.Z` (maven-release-plugin). GitHub Packages is no longer published to.
 - Git flow: feature branch → `dev` → release branch → PR to `main`, raised with the `gh` CLI.
   CI builds on pushes to `dev` and PRs to `main`.

@@ -170,12 +170,15 @@ them under `xvfb`. Architecture notes are in [`ARCHITECTURE.MD`](ARCHITECTURE.MD
 A release is cut from a tag; CI never commits. From an up-to-date `main`:
 
 ```shell
-gh release create v1.3.4 --target main --generate-notes   # or: git tag v1.3.4 && git push origin v1.3.4
+git tag v1.3.4 && git push origin v1.3.4
 ```
 
-The `Release` workflow (`.github/workflows/release.yml`) builds and tests once with `-Drevision=1.3.4`, attaches
-`fun-project-distribution.zip` / `.tar.gz` and their `.sha256` files to the GitHub Release, then deploys to Maven
-Central. If only the Central step fails, run the workflow by hand (**Actions → Release → Run workflow**) with the tag.
+The `Release` workflow (`.github/workflows/release.yml`) builds and tests once with `-Drevision=1.3.4`. Only if that
+passes does it publish the GitHub Release (notes generated from merged PRs) with `fun-project-distribution.zip` /
+`.tar.gz` and their `.sha256` files, then deploy to Maven Central. Don't start a release with `gh release create`: it
+publishes the release before the tests run, so a failure leaves an empty "latest" release that the launchers download
+from. A failed build leaves only the tag; delete it (`git push --delete origin v1.3.4 && git tag -d v1.3.4`), fix, and
+tag again. If only the Central step fails, run the workflow by hand (**Actions → Release → Run workflow**) with the tag.
 
 ## License
 

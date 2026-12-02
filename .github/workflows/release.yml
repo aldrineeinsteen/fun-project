@@ -1,9 +1,12 @@
 # Release from a tag. The tag decides the version; CI never commits.
 #
-#   gh release create v1.3.4 --target main --generate-notes     (or: git tag v1.3.4 && git push origin v1.3.4)
+#   git tag v1.3.4 && git push origin v1.3.4      (from an up-to-date main)
 #
-# build:   builds and tests once with -Drevision=<version>, then attaches the distribution archives to the release
-#          (creating the release if only the tag was pushed).
+# Push the tag rather than running `gh release create`: that publishes the release before the build runs, so a
+# failed test would leave an empty "latest" release (the launchers download from it).
+#
+# build:   builds and tests once with -Drevision=<version>, then publishes the GitHub Release with the distribution
+#          archives attached (or attaches them, if a release for the tag already exists).
 # central: deploys the same version to Maven Central. To retry only this job, run the workflow by hand with the tag.
 #
 # Secrets: CENTRAL_USERNAME / CENTRAL_TOKEN (Central Portal user token), GPG_PRIVATE_KEY, GPG_PASSPHRASE.
@@ -61,16 +64,20 @@ jobs:
         run: |
           for f in fun-project-distribution.zip fun-project-distribution.tar.gz; do sha256sum "$f" > "$f.sha256"; done
 
-      - name: Attach to the GitHub Release
+      # With files given, `gh release create` makes a draft, uploads them, then publishes, so the release never
+      # shows as "latest" without its archives.
+      - name: Publish the GitHub Release
         working-directory: distribution/target
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$TAG" > /dev/null 2>&1 \
-            || gh release create "$TAG" --verify-tag --generate-notes --title "Release $VERSION"
-          gh release upload "$TAG" --clobber \
-            fun-project-distribution.zip fun-project-distribution.zip.sha256 \
-            fun-project-distribution.tar.gz fun-project-distribution.tar.gz.sha256
+          FILES=(fun-project-distribution.zip fun-project-distribution.zip.sha256
+                 fun-project-distribution.tar.gz fun-project-distribution.tar.gz.sha256)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${FILES[@]}"
+          else
+            gh release create "$TAG" --verify-tag --generate-notes --title "Release $VERSION" "${FILES[@]}"
+          fi
 
   central:
     name: Publish to Maven Central
