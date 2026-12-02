@@ -67,6 +67,10 @@ java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinst
 - Logging is SLF4J/Logback (`fun-core/src/main/resources/logback.xml`); files go to `logs/`. Don't `System.out`
   except for help output and the dashboard.
 - Versions are managed by `maven-release-plugin` (`autoVersionSubmodules`). Don't hand-edit `<version>` in POMs.
+- Maven groupId is `io.github.aldrineeinsteen` (the namespace verified on the Central Portal); Java packages stay
+  `com.aldrineeinsteen.*`. Every module POM needs its own `<name>` or Central rejects the bundle.
+- Releases: merging a PR into `main` runs `maven-publish.yml` (tag `fun-project-X.Y.Z`, GitHub Release created with
+  the `PAT` so it can trigger `maven-central.yml`, which deploys with `-Pmaven-central` to the Central Portal).
 - Git flow: feature branch → `dev` → release branch → PR to `main`, raised with the `gh` CLI.
   CI builds on pushes to `dev` and PRs to `main`.
 - `release.properties` and `**/pom.xml.releaseBackup` are release-plugin leftovers that happen to be tracked;
