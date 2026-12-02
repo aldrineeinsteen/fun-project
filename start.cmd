@@ -136,44 +136,14 @@ if %errorlevel% neq 0 (
     goto :eof
 )
 
-echo Fetching latest release information...
-
-REM Get the latest release information and extract download URL
-curl -s "https://api.github.com/repos/%REPO%/releases/latest" > temp_release.json 2>> runtime.log
-
-REM Extract the download URL for distribution zip (simplified approach for Windows)
-findstr /C:"fun-project-distribution.zip" temp_release.json > temp_url.txt
-if %errorlevel% neq 0 (
-    echo Distribution package not found in latest release. Falling back to local build.
-    echo [%date% %time%] WARNING: Distribution package not found, falling back to local build >> runtime.log
-    del temp_release.json 2>nul
-    call :build_locally
-    goto :eof
-)
-
-REM Parse the URL (this is a simplified version - in production you might want a more robust parser)
-for /f "tokens=4 delims=:, " %%i in ('findstr "browser_download_url.*fun-project-distribution.zip" temp_release.json') do (
-    set "DOWNLOAD_URL=%%~i"
-)
-
-REM Clean up the URL (remove quotes)
-set "DOWNLOAD_URL=%DOWNLOAD_URL:"=%"
-
-del temp_release.json 2>nul
-del temp_url.txt 2>nul
-
-if "%DOWNLOAD_URL%"=="" (
-    echo Could not extract download URL. Falling back to local build.
-    echo [%date% %time%] ERROR: Could not extract download URL, falling back to local build >> runtime.log
-    call :build_locally
-    goto :eof
-)
+REM Every release attaches fun-project-distribution.zip, so the latest one has a stable URL
+set "DOWNLOAD_URL=https://github.com/%REPO%/releases/latest/download/fun-project-distribution.zip"
 
 echo Downloading distribution package from: %DOWNLOAD_URL%
 echo [%date% %time%] Downloading from: %DOWNLOAD_URL% >> runtime.log
 
-REM Download the distribution package
-curl -L -o target\fun-project-distribution.zip "%DOWNLOAD_URL%" 2>> runtime.log
+REM Download the distribution package (-f: fail on 404 instead of saving the error page)
+curl -fsSL -o target\fun-project-distribution.zip "%DOWNLOAD_URL%" 2>> runtime.log
 if %errorlevel% neq 0 (
     echo Failed to download from GitHub Releases. Falling back to local build.
     echo [%date% %time%] ERROR: Download failed, falling back to local build >> runtime.log

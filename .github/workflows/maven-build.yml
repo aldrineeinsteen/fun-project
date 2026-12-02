@@ -1,5 +1,4 @@
-# This workflow will use Maven to build a package and then publish it to GitHub packages when a release is created
-# For more information see: https://github.com/actions/setup-java/blob/main/docs/advanced-usage.md#apache-maven-with-a-settings-path
+# Builds and tests on every push to dev and every PR to main. Releases are done by release.yml.
 
 name: Build and test
 
@@ -11,34 +10,21 @@ on:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
 
     steps:
-      - uses: actions/checkout@v3
-      - name: Set up JDK 21
-        uses: actions/setup-java@v3
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
         with:
           java-version: '21'
           distribution: 'temurin'
-          server-id: github # Value of the distributionManagement/repository/id field of the pom.xml
-          settings-path: ${{ github.workspace }} # location for the settings.xml file
+          cache: maven
 
-      - name: Install libxkbcommon-x11
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0
+      - name: Install a virtual display (java.awt.Robot tests)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libxkbcommon-x11-0
 
-      - name: Clean and Build with Maven
-        uses: GabrielBB/xvfb-action@v1
-        with:
-          run: mvn -B clean package --file pom.xml
-
-      - name: Publish to GitHub Packages Apache Maven
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        uses: GabrielBB/xvfb-action@v1
-        with:
-          run: mvn deploy -s settings.xml
-        env:
-          GITHUB_TOKEN: ${{ secrets.PAT }}
+      - name: Build and test
+        run: xvfb-run -a mvn -B verify

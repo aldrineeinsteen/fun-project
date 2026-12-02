@@ -17,11 +17,12 @@ end time, plus a clipboard "signature selector". Features are plugins discovered
 | `plugins/keep-alive-timer` | `KeepAliveTimer` + `MonitorManager`, `MousePositionTracker`, `DisplayModeWrapper` |
 | `plugins/signature-selector` | `SignatureSelector`, weighted signatures from `signatures.yaml` |
 | `jacoco-aggregate` | Aggregated coverage report |
+| `distribution` | `maven-assembly-plugin` builds `fun-project-distribution.zip` / `.tar.gz` (release assets; not deployed) |
 
 ## Commands
 
 ```bash
-./mvnw clean install                                   # full build + tests; outputs target/fun-project.jar, target/lib/, target/plugins/
+./mvnw clean install                                   # full build + tests; outputs target/fun-project.jar, target/lib/, target/plugins/, distribution/target/*.zip
 ./mvnw -pl plugins/keep-alive-timer -am test           # one module (and what it depends on)
 ./mvnw -pl plugins/keep-alive-timer -am test -Dtest=KeepAliveTimerTest -Dsurefire.failIfNoSpecifiedTests=false
 java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinsteen.fun.Main -h
@@ -66,12 +67,15 @@ java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinst
 - Java sources carry the Apache 2.0 licence header (see `Main.java`); keep it on new files.
 - Logging is SLF4J/Logback (`fun-core/src/main/resources/logback.xml`); files go to `logs/`. Don't `System.out`
   except for help output and the dashboard.
-- Versions are managed by `maven-release-plugin` (`autoVersionSubmodules`). Don't hand-edit `<version>` in POMs.
+- The version is CI-friendly `${revision}` (root POM property, default `X.Y.Z-SNAPSHOT`); every child's `<parent>`
+  uses `${revision}` and inter-module dependencies use `${project.version}`. `flatten-maven-plugin` writes the real
+  version into the installed/deployed POMs (`.flattened-pom.xml`, git-ignored). A release passes `-Drevision=X.Y.Z`.
 - Maven groupId is `com.aldrineeinsteen` (the namespace verified on the Central Portal), matching the Java packages.
   1.3.2 alone was published under `io.github.aldrineeinsteen`. Every module POM needs its own `<name>` or Central rejects the bundle.
-- Releases: merging a PR into `main` runs `maven-publish.yml` (tag `fun-project-X.Y.Z`, GitHub Release created with
-  the `PAT` so it can trigger `maven-central.yml`, which deploys with `-Pmaven-central` to the Central Portal).
+- Releases come from a tag, and CI never commits: `gh release create vX.Y.Z --target main --generate-notes` (or push the
+  tag) runs `release.yml`. Its `build` job tests once and attaches the distribution archives + `.sha256` to the release;
+  its `central` job deploys with `-Pmaven-central`. `workflow_dispatch` with the tag re-runs only the Central deploy.
+  Tags before 1.3.4 were `fun-project-X.Y.Z` (maven-release-plugin). GitHub Packages is no longer published to.
 - Git flow: feature branch → `dev` → release branch → PR to `main`, raised with the `gh` CLI.
   CI builds on pushes to `dev` and PRs to `main`.
-- `release.properties` and `**/pom.xml.releaseBackup` are release-plugin leftovers that happen to be tracked;
-  don't edit them by hand or include them in unrelated changes. Logs and `target/` are git-ignored.
+- Logs and `target/` are git-ignored.
