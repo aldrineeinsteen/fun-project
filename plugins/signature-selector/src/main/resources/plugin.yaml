@@ -1,6 +1,6 @@
 name: SignatureSelector
 pluginClass: com.aldrineeinsteen.fun.options.SignatureSelector
-description: Provides weighted random selection of predefined signatures and copies them to the clipboard. Supports global keyboard shortcuts for quick access.
+description: Copies a weighted random signature to the clipboard from one of three categories (time-aware templates, professional, fun) or from all of them, via global keyboard shortcuts.
 option:
   - shortOpt: sign
     name: Signature
@@ -9,9 +9,21 @@ option:
     hasArguments: false
     required: false
 shortcuts:
+  - key: "CTRL + SHIFT + ALT + T"
+    action: "getTemplateSignature"
+  - key: "META + SHIFT + ALT + T"
+    action: "getTemplateSignature"
   - key: "CTRL + SHIFT + ALT + S"
-    action: "getRandomSignature"
+    action: "getProfessionalSignature"
   - key: "META + SHIFT + ALT + S"
+    action: "getProfessionalSignature"
+  - key: "CTRL + SHIFT + ALT + F"
+    action: "getFunSignature"
+  - key: "META + SHIFT + ALT + F"
+    action: "getFunSignature"
+  - key: "CTRL + SHIFT + ALT + R"
+    action: "getRandomSignature"
+  - key: "META + SHIFT + ALT + R"
     action: "getRandomSignature"
 dashboard:
   enabled: true

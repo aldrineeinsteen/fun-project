@@ -1,8 +1,8 @@
 # Fun Project
 
 Fun Project is a Java-based console application that moves your mouse pointer around your screen to keep the system
-active till a specified time. It also ships a Signature Selector that copies a random signature to the clipboard via a
-global shortcut.
+active till a specified time. It also ships a Signature Selector that copies a random signature (time-aware template, professional or
+fun) to the clipboard via global shortcuts.
 
 Features are plugins: each one is discovered at runtime from a `plugin.yaml` on the classpath.
 
@@ -97,10 +97,23 @@ This keeps the system active until 6pm and enables the signature shortcut.
   If you leave the app running, it starts again the first time you move the mouse once the next day's end time
   is ahead, and runs until that end time. It doesn't move the pointer overnight. Ctrl+C exits.
 
-### Signature Selector shortcut
+### Signature Selector shortcuts
 
-With `-sign`, press **Ctrl+Shift+Alt+S** (Windows/Linux) or **⌘⇧⌥S** (macOS) to copy a randomly chosen signature
-(weighted) to the clipboard.
+With `-sign`, press `Ctrl+Shift+Alt+<key>` (Windows/Linux) or `Ctrl+Opt+Shift+<key>` / `⌘⇧⌥<key>`
+(macOS) to copy a weighted random signature to the clipboard:
+
+| Key | Category | Example |
+| --- | --- | --- |
+| `T` | Template: filled in from the current time | "Have a Lovely Evening", "Happy Friday" |
+| `S` | Professional | "Kind Regards", "Methodically Meticulous" |
+| `F` | Fun / quirky | "Your Sidekick", "Visionary Vibes" |
+| `R` | Random from all three | |
+
+Signatures live in `plugins/signature-selector/src/main/resources/signatures.yaml`, each with a `tag` of `template`,
+`professional` or `fun` and a `weight` (weights compete only within their category). Template signatures can use:
+
+- `{timeOfDay}`: `Morning` (05:00–11:59), `Afternoon` (12:00–16:59), `Evening` (17:00–20:59), `Night` (21:00–04:59)
+- `{dayOfWeek}`: `Monday` … `Sunday`
 
 ## Dashboard Mode
 
@@ -120,11 +133,13 @@ Current Time: 14:23:45
 ┌──────────────────────────────────────┬───────────────────────────────────────┐
 │ SignatureSelector                    │ KeepAliveTimer                        │
 ├──────────────────────────────────────┼───────────────────────────────────────┤
-│ Shortcut: ⌘⇧⌥S                       │ Monitor: 2560x1440                    │
-│ Status: ✓ Enabled                    │ End Time: 18:00                       │
-│ Signatures Loaded: 12                │ Delay: 30s                            │
-│ Last Selection: None                 │ Status: ✓ Active                      │
-│                                      │ Time Remaining: 3h 36m                │
+│ Status: ✓ Enabled                    │ Monitor: 2560x1440                    │
+│ Template: Ctrl+Opt+Shift+T           │ End Time: 18:00                       │
+│ Professional: Ctrl+Opt+Shift+S       │ Delay: 30s                            │
+│ Fun: Ctrl+Opt+Shift+F                │ Status: ✓ Active                      │
+│ Random: Ctrl+Opt+Shift+R             │ Time Remaining: 3h 36m                │
+│ Loaded: 10 T / 103 P / 61 F          │                                       │
+│ Last Selection: None                 │                                       │
 └──────────────────────────────────────┴───────────────────────────────────────┘
 
 ────────────────────────────────────────────────────────────────────────────────
