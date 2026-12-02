@@ -100,32 +100,14 @@ download_from_github_releases() {
         return
     fi
     
-    # Get the latest release information
-    echo "Fetching latest release information..."
-    RELEASE_INFO=$(curl -s "https://api.github.com/repos/$REPO/releases/latest" 2>> runtime.log)
-    
-    if echo "$RELEASE_INFO" | grep -q "Not Found"; then
-        echo "No releases found. Falling back to local build."
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: No releases found, falling back to local build" >> runtime.log
-        build_locally
-        return
-    fi
-    
-    # Extract download URL for the distribution zip
-    DISTRIBUTION_URL=$(echo "$RELEASE_INFO" | grep -o '"browser_download_url": "[^"]*fun-project-distribution.zip"' | cut -d'"' -f4)
-    
-    if [[ -z "$DISTRIBUTION_URL" ]]; then
-        echo "Distribution package not found in latest release. Falling back to local build."
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] WARNING: Distribution package not found, falling back to local build" >> runtime.log
-        build_locally
-        return
-    fi
-    
+    # Every release attaches fun-project-distribution.zip, so the latest one has a stable URL
+    DISTRIBUTION_URL="https://github.com/$REPO/releases/latest/download/fun-project-distribution.zip"
+
     echo "Downloading distribution package from: $DISTRIBUTION_URL"
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Downloading from: $DISTRIBUTION_URL" >> runtime.log
-    
-    # Download and extract the distribution package
-    if curl -L -o target/fun-project-distribution.zip "$DISTRIBUTION_URL" 2>> runtime.log; then
+
+    # Download and extract the distribution package (-f: fail on 404 instead of saving the error page)
+    if curl -fsSL -o target/fun-project-distribution.zip "$DISTRIBUTION_URL" 2>> runtime.log; then
         echo "Download successful. Extracting..."
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] Download successful, extracting..." >> runtime.log
         

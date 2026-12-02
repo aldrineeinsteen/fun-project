@@ -27,3 +27,5 @@ replay_pid*
 **/target/
 
 **/logs/
+# flatten-maven-plugin output
+.flattened-pom.xml

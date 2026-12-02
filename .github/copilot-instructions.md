@@ -84,13 +84,12 @@ The `start.sh` script automates this process.
 
 ### Dependency Management
 - Parent POM defines common dependencies and properties
-- Custom GitHub Packages repository in `settings.xml`
-- Version management via `version.final` and `version.dev` properties
 
 ### Release Process
-- GitHub Actions for CI/CD (`.github/workflows/`)
-- Maven Release Plugin with automated tagging
-- Publish to GitHub Packages
+- Version is `${revision}` in the root POM; `flatten-maven-plugin` resolves it in published POMs
+- `maven-build.yml` builds and tests pushes to `dev` and PRs to `main`
+- `release.yml` runs on a `vX.Y.Z` tag: builds once with `-Drevision=X.Y.Z`, attaches the `distribution` module's
+  archives to the GitHub Release, then deploys to Maven Central. CI never commits.
 
 ## Command Line Interface
 
