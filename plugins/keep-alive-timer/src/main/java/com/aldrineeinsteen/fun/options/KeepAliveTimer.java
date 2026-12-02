@@ -7,6 +7,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.awt.*;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -16,22 +19,34 @@ import java.util.Map;
 /**
  * Keep-alive timer utility with multi-monitor support.
  * Moves the mouse periodically to prevent system sleep/lock.
+ *
+ * <p>Lifecycle: {@code ACTIVE} until the deadline, then {@code WAITING} (no mouse movement, no log noise).
+ * While waiting, the first user mouse movement once a later deadline is reachable starts a new
+ * {@code ACTIVE} cycle. {@link #stopTimer()} ends everything ({@code STOPPED}).</p>
  */
 public class KeepAliveTimer extends UtilityTemplate {
     private static KeepAliveTimer instance;
     private static final Logger logger = LoggerFactory.getLogger(KeepAliveTimer.class);
     private static final int DEFAULT_DELAY_MILLISECONDS = 30 * 1000;
+    static final int MAX_DELAY_SECONDS = 3600;
+    private static final long WAITING_POLL_MILLISECONDS = 5_000;
+    private static final long SLEEP_SLICE_MILLISECONDS = 1_000;
+    private static final long NEXT_DAY_THRESHOLD_SECONDS = 12 * 60 * 60;
 
-    private int delayMilliseconds = DEFAULT_DELAY_MILLISECONDS;
-    private LocalTime endTime;
+    enum State { STOPPED, ACTIVE, WAITING }
+
+    private volatile int delayMilliseconds;
+    private volatile LocalTime endTime;
     private final Robot robot;
-    
+    private final Clock clock;
+
     private final MonitorManager monitorManager;
     private final MousePositionTracker positionTracker;
-    
-    // Track running state
-    private volatile boolean isRunning = false;
+
+    private volatile State state = State.STOPPED;
     private volatile boolean shouldRestart = true;
+    /** Deadline of the current (or most recently finished) cycle; null before the first cycle. */
+    private volatile LocalDateTime deadline;
 
     public KeepAliveTimer() throws AWTException {
         this(DEFAULT_DELAY_MILLISECONDS, LocalTime.parse("18:30"));
@@ -42,11 +57,30 @@ public class KeepAliveTimer extends UtilityTemplate {
     }
 
     public KeepAliveTimer(int delayMilliseconds, LocalTime endTime) throws AWTException {
+        this(delayMilliseconds, endTime, Clock.systemDefaultZone());
+    }
+
+    KeepAliveTimer(int delayMilliseconds, LocalTime endTime, Clock clock) throws AWTException {
         this.delayMilliseconds = delayMilliseconds;
         this.endTime = endTime;
+        this.clock = clock;
         this.robot = new Robot();
         this.monitorManager = new MonitorManager();
         this.positionTracker = new MousePositionTracker();
+    }
+
+    /**
+     * The single end-time rule shared by the timer loop and the dashboard.
+     * Returns today's {@code endTime}, unless that is more than 12 hours in the past, in which case the end time
+     * is taken to mean tomorrow (e.g. started at 23:00 with end time 01:00). A returned deadline that is not after
+     * {@code now} means "already finished today".
+     */
+    static LocalDateTime resolveDeadline(LocalDateTime now, LocalTime endTime) {
+        LocalDateTime today = now.toLocalDate().atTime(endTime);
+        if (Duration.between(today, now).getSeconds() > NEXT_DAY_THRESHOLD_SECONDS) {
+            return today.plusDays(1);
+        }
+        return today;
     }
 
     /**
@@ -69,7 +103,7 @@ public class KeepAliveTimer extends UtilityTemplate {
     }
 
     /**
-     * Updates delay in seconds from CLI input.
+     * Updates delay in seconds from CLI input. Accepts 1..{@value #MAX_DELAY_SECONDS}.
      */
     public synchronized void setDelaySecondsFromString(String rawSeconds) {
         if (rawSeconds == null || rawSeconds.trim().isEmpty()) {
@@ -78,19 +112,23 @@ public class KeepAliveTimer extends UtilityTemplate {
         }
 
         String candidate = rawSeconds.trim();
+        long seconds;
         try {
-            int seconds = Integer.parseInt(candidate);
-            if (seconds <= 0) {
-                throw new IllegalArgumentException("value must be a positive integer");
-            }
-
-            this.delayMilliseconds = seconds * 1000;
-            logger.info("Updated keep-alive delay to {} second(s)", seconds);
+            seconds = Long.parseLong(candidate);
         } catch (NumberFormatException e) {
-            logger.warn("Invalid seconds '{}': must be a number. Keeping existing delay {}ms", rawSeconds, delayMilliseconds);
-        } catch (IllegalArgumentException e) {
-            logger.warn("Invalid seconds '{}': {}. Keeping existing delay {}ms", rawSeconds, e.getMessage(), delayMilliseconds);
+            logger.warn("Invalid seconds '{}': must be a whole number. Keeping existing delay {}ms",
+                    rawSeconds, delayMilliseconds);
+            return;
         }
+
+        if (seconds < 1 || seconds > MAX_DELAY_SECONDS) {
+            logger.warn("Invalid seconds '{}': must be between 1 and {}. Keeping existing delay {}ms",
+                    rawSeconds, MAX_DELAY_SECONDS, delayMilliseconds);
+            return;
+        }
+
+        this.delayMilliseconds = (int) seconds * 1000;
+        logger.info("Updated keep-alive delay to {} second(s)", seconds);
     }
 
     private LocalTime parseEndTime(String value) {
@@ -133,71 +171,138 @@ public class KeepAliveTimer extends UtilityTemplate {
             return;
         }
 
-        // Main loop with restart capability
-        while (shouldRestart) {
-            startTimerCycle();
-            
-            // If we should restart, wait a bit before restarting
-            if (shouldRestart) {
-                logger.info("Timer completed. Restarting in 5 seconds...");
-                isRunning = false;
-                robot.delay(5000);
+        try {
+            while (shouldRestart) {
+                runActiveCycle();
+                if (!shouldRestart) {
+                    break;
+                }
+                state = State.WAITING;
+                logger.info("Reached end time {}; waiting for activity on a later day", deadline);
+                if (!waitForActivity()) {
+                    break;
+                }
             }
+        } finally {
+            state = State.STOPPED;
         }
-        
-        isRunning = false;
     }
-    
+
     /**
-     * Run a single timer cycle from now until end time
+     * Moves the mouse every delay until the deadline of this cycle.
      */
-    private void startTimerCycle() {
-        isRunning = true;
-        
-        // Force a refresh of monitor list at startup
+    private void runActiveCycle() {
+        deadline = resolveDeadline(now(), endTime);
+        state = State.ACTIVE;
+
         monitorManager.refreshMonitorList();
-        
         DisplayModeWrapper currentDisplay = monitorManager.getCurrentDisplayMode();
-        logger.info("Starting keep-alive on monitor: {}x{} (Device: {})",
+        logger.info("Starting keep-alive until {} on monitor: {}x{} (Device: {})",
+                deadline,
                 currentDisplay.getWidth(),
                 currentDisplay.getHeight(),
                 currentDisplay.getDevice().getIDstring());
 
-        while (LocalTime.now().isBefore(endTime) && shouldRestart) {
-            robot.delay(delayMilliseconds);
-            processMouseMovement();
+        while (shouldRestart && now().isBefore(deadline)) {
+            if (!sleepInterruptibly(delayMilliseconds)) {
+                return;
+            }
+            if (now().isBefore(deadline)) {
+                processMouseMovement();
+            }
         }
-        
-        if (LocalTime.now().isAfter(endTime) || LocalTime.now().equals(endTime)) {
-            logger.info("Keep-alive timer reached end time: {}", endTime);
+    }
+
+    /**
+     * Polls quietly until the user moves the mouse at a time when a later deadline is still ahead.
+     *
+     * @return true to start a new cycle, false if the timer was stopped or interrupted
+     */
+    private boolean waitForActivity() {
+        LocalDateTime finishedDeadline = deadline;
+        Point lastPosition = currentPointerLocation();
+
+        while (shouldRestart) {
+            if (!sleepInterruptibly(WAITING_POLL_MILLISECONDS)) {
+                return false;
+            }
+            Point position = currentPointerLocation();
+            boolean userMoved = position != null && !position.equals(lastPosition);
+            lastPosition = position;
+
+            if (userMoved) {
+                LocalDateTime now = now();
+                LocalDateTime next = resolveDeadline(now, endTime);
+                if (next.isAfter(finishedDeadline) && next.isAfter(now)) {
+                    logger.info("Activity detected, resuming keep-alive until {}", next);
+                    return true;
+                }
+            }
         }
+        return false;
+    }
+
+    /**
+     * Sleeps in short slices so {@link #stopTimer()} takes effect quickly. Unlike {@code Robot.delay},
+     * this has no 60-second limit.
+     *
+     * @return true if the full duration elapsed, false if stopped or interrupted
+     */
+    private boolean sleepInterruptibly(long millis) {
+        long remaining = millis;
+        try {
+            while (remaining > 0) {
+                if (!shouldRestart) {
+                    return false;
+                }
+                long slice = Math.min(remaining, SLEEP_SLICE_MILLISECONDS);
+                Thread.sleep(slice);
+                remaining -= slice;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            shouldRestart = false;
+            return false;
+        }
+        return shouldRestart;
+    }
+
+    private Point currentPointerLocation() {
+        PointerInfo pointerInfo = MouseInfo.getPointerInfo();
+        return pointerInfo == null ? null : pointerInfo.getLocation();
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
     }
 
     /**
      * Process a single mouse movement cycle
      */
     private void processMouseMovement() {
-        // Get current mouse position
-        PointerInfo pointerInfo = MouseInfo.getPointerInfo();
-        Point currentPosition = pointerInfo.getLocation();
-        
+        Point currentPosition = currentPointerLocation();
+        if (currentPosition == null) {
+            logger.debug("Pointer location unavailable; skipping this tick");
+            return;
+        }
+
         // Update position tracking
         positionTracker.updatePosition(currentPosition);
-        
+
         // Detect which monitor the mouse is currently on
         DisplayModeWrapper detectedMonitor = monitorManager.detectCurrentMonitor(
             currentPosition.x, currentPosition.y);
-        
+
         if (detectedMonitor != null && !detectedMonitor.equals(monitorManager.getCurrentDisplayMode())) {
             switchToMonitor(detectedMonitor);
         }
-        
+
         // If user moved the mouse, don't move it automatically this time
         if (positionTracker.checkAndResetUserMovement()) {
             logger.info("Skipping automatic movement as user moved the mouse");
             return;
         }
-        
+
         moveMouseAutomatically(currentPosition);
     }
 
@@ -217,25 +322,25 @@ public class KeepAliveTimer extends UtilityTemplate {
         DisplayModeWrapper currentDisplay = monitorManager.getCurrentDisplayMode();
         int screenHeight = currentDisplay.getHeight() - 1;
         int screenWidth = currentDisplay.getWidth() - 1;
-        
+
         // Calculate monitor-relative coordinates
         int monitorRelativeX = currentPosition.x - currentDisplay.getX();
         int monitorRelativeY = currentPosition.y - currentDisplay.getY();
-        
+
         // Calculate new position
         Point newRelativePosition = positionTracker.calculateNewPosition(
             monitorRelativeX, monitorRelativeY, screenWidth, screenHeight);
-        
+
         // Convert back to absolute coordinates
         int absoluteX = newRelativePosition.x + currentDisplay.getX();
         int absoluteY = newRelativePosition.y + currentDisplay.getY();
-        
+
         // Move the mouse
         robot.mouseMove(absoluteX, absoluteY);
-        
+
         // Store the position we moved to
         positionTracker.recordAutoPosition(new Point(absoluteX, absoluteY));
-        
+
         logger.info("Updated position - {}, {} on monitor: {} (monitor-relative: {},{}, bounds: {})",
                 absoluteX, absoluteY,
                 currentDisplay.getDevice().getIDstring(),
@@ -247,75 +352,63 @@ public class KeepAliveTimer extends UtilityTemplate {
     protected void logStart() {
         logger.info("Utility: '{}' started successfully", KeepAliveTimer.class.getSimpleName());
     }
-    
+
     /**
      * Get dashboard data for display
      */
     @Override
     public Map<String, String> getDashboardData() {
         Map<String, String> data = new LinkedHashMap<>();
-        
+
         DisplayModeWrapper currentDisplay = monitorManager.getCurrentDisplayMode();
         if (currentDisplay != null) {
             data.put("Monitor", String.format("%dx%d",
                 currentDisplay.getWidth(), currentDisplay.getHeight()));
             data.put("Device", currentDisplay.getDevice().getIDstring());
         }
-        
-        data.put("End Time", endTime.format(DateTimeFormatter.ofPattern("HH:mm")));
+
+        LocalTime configuredEndTime = endTime;
+        data.put("End Time", configuredEndTime.format(DateTimeFormatter.ofPattern("HH:mm")));
         data.put("Delay", String.format("%ds", delayMilliseconds / 1000));
-        
-        // Show actual running status
-        LocalTime now = LocalTime.now();
-        long secondsUntilEnd = getSecondsUntilEnd(now, endTime);
-        if (isRunning && secondsUntilEnd > 0) {
-            data.put("Status", "\u001B[32m✓ Active\u001B[0m");
-        } else if (!isRunning) {
-            data.put("Status", "\u001B[31m✗ Stopped\u001B[0m");
-        } else {
-            data.put("Status", "\u001B[32m✓ Active\u001B[0m");
+
+        switch (state) {
+            case ACTIVE -> data.put("Status", "\u001B[32m✓ Active\u001B[0m");
+            case WAITING -> data.put("Status", "\u001B[33m○ Waiting for activity\u001B[0m");
+            default -> data.put("Status", "\u001B[31m✗ Stopped\u001B[0m");
         }
-        
-        // Show time remaining
+
+        LocalDateTime now = now();
+        LocalDateTime cycleDeadline = deadline != null ? deadline : resolveDeadline(now, configuredEndTime);
+        long secondsUntilEnd = Duration.between(now, cycleDeadline).getSeconds();
         if (secondsUntilEnd > 0) {
             long hours = secondsUntilEnd / 3600;
             long minutes = (secondsUntilEnd % 3600) / 60;
             data.put("Time Remaining", String.format("%dh %dm", hours, minutes));
         } else {
-            data.put("Time Remaining", "Completed - Restarting...");
+            data.put("Time Remaining", "Completed - resumes on next activity");
         }
-        
+
         return data;
     }
 
     /**
-     * Returns signed seconds until end time. For large negative deltas, treat end time as next-day.
-     */
-    private long getSecondsUntilEnd(LocalTime now, LocalTime configuredEndTime) {
-        long seconds = java.time.Duration.between(now, configuredEndTime).getSeconds();
-
-        // If end time looks nearly a full day behind, it is likely intended for the next day.
-        if (seconds < 0 && Math.abs(seconds) > 12 * 60 * 60) {
-            return seconds + (24 * 60 * 60);
-        }
-
-        return seconds;
-    }
-    
-    /**
-     * Stop the timer and prevent restart
+     * Stop the timer and prevent restart. Takes effect within about a second.
      */
     public void stopTimer() {
         shouldRestart = false;
-        isRunning = false;
+        state = State.STOPPED;
         logger.info("Keep-alive timer stopped");
     }
-    
+
     /**
-     * Check if the timer is currently running
+     * Check if the timer is actively keeping the system awake
      */
     public boolean isRunning() {
-        return isRunning;
+        return state == State.ACTIVE;
+    }
+
+    State getState() {
+        return state;
     }
 
     // Getters for testing

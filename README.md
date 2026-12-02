@@ -1,149 +1,153 @@
 # Fun Project
 
 Fun Project is a Java-based console application that moves your mouse pointer around your screen to keep the system
-active till a specified time.
+active till a specified time. It also ships a Signature Selector that copies a random signature to the clipboard via a
+global shortcut.
+
+Features are plugins: each one is discovered at runtime from a `plugin.yaml` on the classpath.
 
 ## Getting Started
 
 Clone the repository using git:
 
 ```shell
-git clone https://github.com/username/FunProject.git
+git clone https://github.com/aldrineeinsteen/fun-project.git
 ```
 
 ## Prerequisites
 
 - Java JDK 21 or later
-- Apache Maven
+- Apache Maven (or the bundled Maven wrapper, `mvnw` / `mvnw.cmd`)
+- A desktop session (the keep-alive timer uses `java.awt.Robot`, which needs a display)
 
 ## Building and Running
 
-The project includes a batch script for Windows (`run.bat`) and a shell script for Unix-like systems (`run.sh`) to
-simplify the building and running process.
-These scripts will first check if `target/fun-project.jar` exists. If the jar file exists, it
-will be run directly with the proper classpath. If the jar file doesn't exist, the project will be built using Maven and then the jar file will be
-run.
-You can pass an end time to the script, which will be passed to the jar file when it's run. If you don't pass an end
-time, it will default to '17:00'.
+### Launcher scripts
 
-By default, the application moves the mouse pointer by one pixel every 30 seconds. This can be overridden; please refer
-to [Options](#options)
+The project includes `start.sh` (macOS/Linux) and `start.cmd` (Windows). The scripts:
 
-### On Windows
+1. Run `target/fun-project.jar` directly if it already exists.
+2. Otherwise, on the `main` branch, download the latest `fun-project-distribution.zip` from
+   [GitHub Releases](https://github.com/aldrineeinsteen/fun-project/releases) and run it.
+   If that fails they fall back to a local build.
+3. On any other branch, build locally with `./mvnw clean install` and then run the jar.
 
-Run the batch file with the optional end time:
+The scripts stop with a non-zero exit code if the build fails. Output is appended to `runtime.log`.
 
-```shell
-run.bat [end-time]
-```
-
-### On Unix-like systems
-
-Make the shell script executable and then run it with the optional end time:
+By default the scripts turn **everything on**: keep-alive (`-k`), the signature selector (`--sign`), the dashboard
+(`--dash`) and an end time of **18:30**. The only setting you can change through the scripts is the end time:
 
 ```shell
-chmod +x run.sh
-./run.sh [end-time]
+chmod +x start.sh
+./start.sh                 # keep-alive + signature selector + dashboard until 18:30
+./start.sh -e 17:00        # same, until 17:00 (also accepts --end-time 1700)
 ```
 
-Replace `[end-time]` with your desired end time, like '18:00'. If you don't provide an end time, '17:00' will be used by
-default.
+```bat
+start.cmd
+start.cmd -e 17:00
+```
+
+The scripts ignore any other argument (for example `--seconds`), and the default features can't be switched off from
+them. To set other options, run the jar directly (below).
 
 ### Manual Build
 
-Navigate to the project directory and execute:
+From the project root:
 
 ```shell
-mvnw clean install
+./mvnw clean install
 ```
+
+This produces `target/fun-project.jar`, its dependencies in `target/lib/` and the plugin jars in `target/plugins/`.
 
 ### Manual Run
 
-From the project root directory, execute:
-
 ```shell
-java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinsteen.fun.Main -e 18:00 -k -sign
+java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinsteen.fun.Main -k -e 18:00 -sign
 ```
 
 On Windows, use semicolons instead of colons:
 
 ```shell
-java -cp "target/lib/*;target/plugins/*;target/fun-project.jar" com.aldrineeinsteen.fun.Main -e 18:00 -k -sign
+java -cp "target/lib/*;target/plugins/*;target/fun-project.jar" com.aldrineeinsteen.fun.Main -k -e 18:00 -sign
 ```
 
-This will run the program until 6pm and keep the system active.
+This keeps the system active until 6pm and enables the signature shortcut.
 
 ## Options
 
-- Use `-e` or `--end-time` followed by the time in HH:mm format to set the end time for the program.
-- Use `-k` or `--keep-alive` to keep the system active.
-- Use `-s` or `--seconds` to configure the seconds on top of keep-alive timer.
-- Use `-sign` or `--signature` to configure the quick tool - Signature Selector.
-- Use `--dash` or `--dashboard` to enable the TUI dashboard mode (see [Dashboard Mode](#dashboard-mode) below).
+| Option | Description |
+| --- | --- |
+| `-h`, `--help` | Show the help text, then exit. |
+| `-k`, `--keep-alive` | Start the keep-alive timer (moves the mouse periodically). |
+| `-e`, `--end-time <time>` | End time for keep-alive, as `HH:mm` or `HHmm` (e.g. `18:30` or `1830`). Default `18:30`. An end time more than 12 hours behind the current time means tomorrow, so starting at 23:00 with `-e 01:00` runs overnight. An invalid value is logged and ignored. |
+| `-sec`, `--seconds <n>` | Seconds between mouse moves, `1`–`3600`. Default `30`. An out-of-range value is logged and ignored. |
+| `-sign`, `--signature` | Enable the Signature Selector. |
+| `-dash`, `--dashboard` | Show the TUI dashboard instead of plain log output (`--dash` also works). |
+
+`-e` and `-sec` only matter when `-k` is given.
+
+### Keep-alive behaviour
+
+- Every interval (default 30 s) the pointer moves one pixel diagonally, on whichever monitor it is currently on
+  (multi-monitor aware).
+- If you moved the mouse yourself since the last tick, that tick is skipped.
+- At the end time the timer stops moving the pointer and waits quietly (dashboard: *Waiting for activity*).
+  If you leave the app running, it starts again the first time you move the mouse once the next day's end time
+  is ahead, and runs until that end time. It doesn't move the pointer overnight. Ctrl+C exits.
+
+### Signature Selector shortcut
+
+With `-sign`, press **Ctrl+Shift+Alt+S** (Windows/Linux) or **⌘⇧⌥S** (macOS) to copy a randomly chosen signature
+(weighted) to the clipboard.
 
 ## Dashboard Mode
 
-The application now supports a TUI (Text User Interface) dashboard that provides real-time status information in the console. This replaces the traditional log output with a clean, continuously updating display.
-
-### Enabling Dashboard Mode
-
-To enable the dashboard, use the `--dash` or `--dashboard` flag:
+The TUI dashboard replaces log output in the console with a display that refreshes every second.
 
 ```shell
 java -cp "target/lib/*:target/plugins/*:target/fun-project.jar" com.aldrineeinsteen.fun.Main -k -e 18:00 --dash
 ```
 
-Or with the run scripts:
-
-```shell
-./run.sh 18:00 --dash
-```
-
-On Windows:
-
-```shell
-java -cp "target/lib/*;target/plugins/*;target/fun-project.jar" com.aldrineeinsteen.fun.Main -k -e 18:00 --dash
-```
-
-### Dashboard Display
-
-When dashboard mode is enabled, you'll see a real-time display like this:
+Each running plugin gets its own panel. Example (values and widths will differ):
 
 ```
-FunProject v1.2.46
-────────────────────────────────────────────────────────
+FunProject v1.3.1
+────────────────────────────────────────────────────────────────────────────────
 Current Time: 14:23:45
 
-End Time: 18:00
-Time Remaining: 3h 36m 15s
-Next Move: 30s
-Mode: jitter
-Status: Running...
-Activity: ████████░░
+┌──────────────────────────────────────┬───────────────────────────────────────┐
+│ SignatureSelector                    │ KeepAliveTimer                        │
+├──────────────────────────────────────┼───────────────────────────────────────┤
+│ Shortcut: ⌘⇧⌥S                       │ Monitor: 2560x1440                    │
+│ Status: ✓ Enabled                    │ End Time: 18:00                       │
+│ Signatures Loaded: 12                │ Delay: 30s                            │
+│ Last Selection: None                 │ Status: ✓ Active                      │
+│                                      │ Time Remaining: 3h 36m                │
+└──────────────────────────────────────┴───────────────────────────────────────┘
 
-────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────
 Press Ctrl+C to exit
 ```
 
-### Dashboard Features
-
-- **Real-time Updates**: The dashboard refreshes every second to show current status
-- **Time Tracking**: Shows remaining time until the configured end time
-- **Activity Indicator**: Visual progress bar showing activity
-- **Plugin Support**: Each plugin can contribute its own data to the dashboard
-- **Clean Display**: Uses ANSI escape codes for a clean, flicker-free display
-
 ### Plugin Dashboard Integration
 
-Plugins can contribute to the dashboard by implementing the `DashboardRenderer` interface and configuring dashboard settings in their `plugin.yaml`:
+Plugins contribute a panel by implementing `DashboardRenderer` and configuring it in their `plugin.yaml`:
 
 ```yaml
 dashboard:
   enabled: true
-  position: 10
+  position: 10   # ordering; lower numbers first
+  column: 2      # grid column
+  row: 1         # grid row
 ```
 
-The `position` field determines the display order (lower numbers appear first).
+## Development
+
+Run the tests with `./mvnw clean install`. Tests that need a display are skipped in headless environments, and CI runs
+them under `xvfb`. Architecture notes are in [`ARCHITECTURE.MD`](ARCHITECTURE.MD) and
+[`.github/copilot-instructions.md`](.github/copilot-instructions.md).
 
 ## License
 
