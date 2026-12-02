@@ -7,7 +7,7 @@
 #   CENTRAL_USERNAME / CENTRAL_TOKEN  - Central Portal user token (central.sonatype.com > View Account > Generate User Token)
 #   GPG_PRIVATE_KEY                   - ASCII-armored private key (gpg --armor --export-secret-keys <fingerprint>)
 #   GPG_PASSPHRASE                    - passphrase of that key
-# The namespace com.aldrineeinsteen must be verified in the Central Portal.
+# Namespace: io.github.aldrineeinsteen (verified through GitHub sign-in on the Central Portal).
 # 
 # IMPORTANT: This workflow is completely independent from GitHub release process.
 # If Maven Central publishing fails, it will NOT affect:
@@ -166,7 +166,7 @@ jobs:
       - name: Summary
         run: |
           echo "🎉 Uploaded ${{ needs.validate.outputs.version }} to the Central Portal (auto-publish)."
-          echo "📦 Artifacts: https://repo1.maven.org/maven2/com/aldrineeinsteen/"
+          echo "📦 Artifacts: https://repo1.maven.org/maven2/io/github/aldrineeinsteen/"
           echo "⏳ It can take up to a few hours to appear in search.maven.org."
 
   dry-run:
