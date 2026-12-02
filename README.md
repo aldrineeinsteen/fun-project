@@ -60,6 +60,7 @@ From the project root:
 ```
 
 This produces `target/fun-project.jar`, its dependencies in `target/lib/` and the plugin jars in `target/plugins/`.
+It also builds the release archives `distribution/target/fun-project-distribution.zip` and `.tar.gz`.
 
 ### Manual Run
 
@@ -163,6 +164,21 @@ dashboard:
 Run the tests with `./mvnw clean install`. Tests that need a display are skipped in headless environments, and CI runs
 them under `xvfb`. Architecture notes are in [`ARCHITECTURE.MD`](ARCHITECTURE.MD) and
 [`.github/copilot-instructions.md`](.github/copilot-instructions.md).
+
+## Releasing
+
+A release is cut from a tag; CI never commits. From an up-to-date `main`:
+
+```shell
+git tag v1.3.4 && git push origin v1.3.4
+```
+
+The `Release` workflow (`.github/workflows/release.yml`) builds and tests once with `-Drevision=1.3.4`. Only if that
+passes does it publish the GitHub Release (notes generated from merged PRs) with `fun-project-distribution.zip` /
+`.tar.gz` and their `.sha256` files, then deploy to Maven Central. Don't start a release with `gh release create`: it
+publishes the release before the tests run, so a failure leaves an empty "latest" release that the launchers download
+from. A failed build leaves only the tag; delete it (`git push --delete origin v1.3.4 && git tag -d v1.3.4`), fix, and
+tag again. If only the Central step fails, run the workflow by hand (**Actions → Release → Run workflow**) with the tag.
 
 ## License
 

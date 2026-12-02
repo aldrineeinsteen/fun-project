@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.aldrineeinsteen</groupId>
+        <artifactId>fun-project</artifactId>
+        <version>${revision}</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>fun-project-distribution</artifactId>
+    <packaging>pom</packaging>
+
+    <name>Fun Project :: Distribution</name>
+    <description>Builds fun-project-distribution.zip and .tar.gz, the archives attached to each GitHub Release</description>
+
+    <!-- Depending on the runnable modules makes the reactor build this one last -->
+    <dependencies>
+        <dependency>
+            <groupId>com.aldrineeinsteen</groupId>
+            <artifactId>fun-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.aldrineeinsteen</groupId>
+            <artifactId>keep-alive-timer</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.aldrineeinsteen</groupId>
+            <artifactId>signature-selector</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+                <version>3.7.1</version>
+                <executions>
+                    <execution>
+                        <id>distribution</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <!-- fun-project-distribution.zip / .tar.gz: unversioned, so the launchers can use
+                                 releases/latest/download/fun-project-distribution.zip -->
+                            <finalName>fun-project</finalName>
+                            <appendAssemblyId>true</appendAssemblyId>
+                            <attach>false</attach>
+                            <descriptors>
+                                <descriptor>src/assembly/distribution.xml</descriptor>
+                            </descriptors>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>
