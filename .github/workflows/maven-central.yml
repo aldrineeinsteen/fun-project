@@ -1,6 +1,13 @@
 # Maven Central Publishing Workflow
-# Publishes releases to Maven Central Repository via Sonatype OSSRH
+# Publishes releases to Maven Central via the Sonatype Central Portal (central.sonatype.com).
+# (OSSRH / s01.oss.sonatype.org was shut down on 2025-06-30.)
 # Triggered manually or automatically after GitHub release
+#
+# Required repository secrets:
+#   CENTRAL_USERNAME / CENTRAL_TOKEN  - Central Portal user token (central.sonatype.com > View Account > Generate User Token)
+#   GPG_PRIVATE_KEY                   - ASCII-armored private key (gpg --armor --export-secret-keys <fingerprint>)
+#   GPG_PASSPHRASE                    - passphrase of that key
+# The namespace com.aldrineeinsteen must be verified in the Central Portal.
 # 
 # IMPORTANT: This workflow is completely independent from GitHub release process.
 # If Maven Central publishing fails, it will NOT affect:
@@ -16,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to publish (e.g., 1.2.9)'
+        description: 'Version to publish (e.g., 1.3.1) or the full tag (e.g., fun-project-1.3.1)'
         required: true
         type: string
       dry_run:
@@ -30,7 +37,8 @@ on:
 env:
   JAVA_VERSION: '21'
   JAVA_DISTRIBUTION: 'temurin'
-  GPG_KEY_ID: 'your-gpg-key-id'  # Update with your actual GPG key ID
+  # Fingerprint of the release signing key (public key is on keyserver.ubuntu.com and keys.openpgp.org)
+  GPG_KEY_ID: '43134C2B9A63FCFCBF8DDB2669B5C7E88E9F5045'
 
 jobs:
   validate:
@@ -44,12 +52,16 @@ jobs:
         id: get_version
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-            TAG="v${VERSION}"
+            INPUT="${{ github.event.inputs.version }}"
+            case "$INPUT" in
+              fun-project-*|v*) TAG="$INPUT" ;;
+              *) TAG="fun-project-${INPUT}" ;;   # maven-release-plugin tag format
+            esac
           else
             TAG="${{ github.event.release.tag_name }}"
-            VERSION="${TAG#v}"
           fi
+          VERSION="${TAG#fun-project-}"
+          VERSION="${VERSION#v}"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "Publishing version: $VERSION (tag: $TAG)"
@@ -99,10 +111,20 @@ jobs:
     needs: [validate]
     runs-on: ubuntu-latest
     if: github.event.inputs.dry_run != 'true'
-    # Note: Remove 'environment: maven-central' line if you haven't set up GitHub environments
-    # environment: maven-central
-    continue-on-error: true  # Don't fail the workflow if Maven Central publishing fails
     steps:
+      - name: Check required secrets
+        run: |
+          missing=0
+          for name in CENTRAL_USERNAME CENTRAL_TOKEN GPG_PRIVATE_KEY GPG_PASSPHRASE; do
+            if [ -z "${!name}" ]; then echo "::error::Missing repository secret $name"; missing=1; fi
+          done
+          exit $missing
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -110,104 +132,42 @@ jobs:
 
       - name: Verify GitHub Release exists
         run: |
-          echo "🔍 Verifying GitHub Release exists for ${{ needs.validate.outputs.tag }}"
-          
-          # Check if release exists (optional - will continue even if this fails)
-          if command -v gh &> /dev/null; then
-            if gh release view ${{ needs.validate.outputs.tag }} &> /dev/null; then
-              echo "✅ GitHub Release ${{ needs.validate.outputs.tag }} found"
-            else
-              echo "⚠️  GitHub Release ${{ needs.validate.outputs.tag }} not found, but continuing anyway"
-              echo "💡 Maven Central can be published independently of GitHub Releases"
-            fi
+          if gh release view "${{ needs.validate.outputs.tag }}" &> /dev/null; then
+            echo "✅ GitHub Release ${{ needs.validate.outputs.tag }} found"
           else
-            echo "💡 GitHub CLI not available, skipping release verification"
+            echo "⚠️  GitHub Release ${{ needs.validate.outputs.tag }} not found, continuing anyway"
           fi
-        continue-on-error: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
+      - name: Set up JDK ${{ env.JAVA_VERSION }} with Central credentials and GPG key
         uses: actions/setup-java@v4
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: ${{ env.JAVA_DISTRIBUTION }}
           cache: maven
-          server-id: ossrh
+          server-id: central
           server-username: MAVEN_USERNAME
           server-password: MAVEN_PASSWORD
-
-      - name: Cache Maven dependencies
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository
-          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
-          restore-keys: |
-            ${{ runner.os }}-maven-
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libxkbcommon-x11-0 xvfb gnupg
-
-      - name: Import GPG key
-        run: |
-          echo "${{ secrets.GPG_PRIVATE_KEY }}" | base64 -d | gpg --batch --import
-          gpg --list-secret-keys --keyid-format LONG
-
-      - name: Configure Maven settings
-        run: |
-          mkdir -p ~/.m2
-          cat > ~/.m2/settings.xml << 'EOF'
-          <settings>
-            <servers>
-              <server>
-                <id>ossrh</id>
-                <username>${env.MAVEN_USERNAME}</username>
-                <password>${env.MAVEN_PASSWORD}</password>
-              </server>
-            </servers>
-            <profiles>
-              <profile>
-                <id>ossrh</id>
-                <activation>
-                  <activeByDefault>true</activeByDefault>
-                </activation>
-                <properties>
-                  <gpg.executable>gpg</gpg.executable>
-                  <gpg.keyname>${{ env.GPG_KEY_ID }}</gpg.keyname>
-                  <gpg.passphrase>${{ secrets.GPG_PASSPHRASE }}</gpg.passphrase>
-                </properties>
-              </profile>
-            </profiles>
-          </settings>
-          EOF
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
 
       - name: Deploy to Maven Central
         run: |
-          xvfb-run -a mvn clean deploy \
+          mvn -B clean deploy \
+            -Pmaven-central \
             -DskipTests=true \
-            -Dmaven.javadoc.skip=false \
-            -Dmaven.source.skip=false \
-            -Pgpg-sign \
-            -B
+            -Dgpg.keyname=${{ env.GPG_KEY_ID }}
         env:
-          MAVEN_USERNAME: ${{ secrets.OSSRH_USERNAME }}
-          MAVEN_PASSWORD: ${{ secrets.OSSRH_TOKEN }}
-          GPG_TTY: $(tty)
+          MAVEN_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
-      - name: Release to Maven Central
+      - name: Summary
         run: |
-          echo "🎉 Successfully published ${{ needs.validate.outputs.version }} to Maven Central!"
-          echo "📦 Artifacts will be available at: https://repo1.maven.org/maven2/com/aldrineeinsteen/fun-project/"
-          echo "⏳ Note: It may take a few hours for artifacts to appear in Maven Central search"
-          echo ""
-          echo "✅ IMPORTANT: This Maven Central publishing is completely independent from:"
-          echo "   - GitHub Releases (already completed)"
-          echo "   - GitHub Packages (already completed)"
-          echo "   - Binary distributions (already available)"
-          echo ""
-          echo "💡 If this workflow failed, you can re-run it without affecting the main release process."
+          echo "🎉 Uploaded ${{ needs.validate.outputs.version }} to the Central Portal (auto-publish)."
+          echo "📦 Artifacts: https://repo1.maven.org/maven2/com/aldrineeinsteen/"
+          echo "⏳ It can take up to a few hours to appear in search.maven.org."
 
   dry-run:
     name: Dry Run Validation
