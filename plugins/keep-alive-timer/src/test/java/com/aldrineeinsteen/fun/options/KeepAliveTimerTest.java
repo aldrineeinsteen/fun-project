@@ -8,7 +8,11 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.awt.*;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,6 +27,8 @@ public class KeepAliveTimerTest {
     final Rectangle mockBounds = new Rectangle(0, 0, 800, 600);
     final DisplayMode realDisplayMode = new DisplayMode(800, 600, DisplayMode.BIT_DEPTH_MULTI, DisplayMode.REFRESH_RATE_UNKNOWN);
     DisplayModeWrapper displayMode;
+
+    private static final Clock FIXED_14_00 = Clock.fixed(Instant.parse("2026-12-02T14:00:00Z"), ZoneOffset.UTC);
     
     public KeepAliveTimerTest() {
         // Set up the mock objects
@@ -181,9 +187,7 @@ public class KeepAliveTimerTest {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
             "Test skipped in headless environment - KeepAliveTimer requires display access");
             
-        // Set end time to 2 hours from now
-        LocalTime futureEndTime = LocalTime.now().plusHours(2);
-        KeepAliveTimer timer = new KeepAliveTimer(30000, futureEndTime);
+        KeepAliveTimer timer = new KeepAliveTimer(30000, LocalTime.of(16, 0), FIXED_14_00);
         
         Map<String, String> data = timer.getDashboardData();
         
@@ -201,10 +205,8 @@ public class KeepAliveTimerTest {
         // Verify status shows stopped (not running)
         assertTrue(data.get("Status").contains("Stopped"));
         
-        // Verify time remaining is calculated
-        String timeRemaining = data.get("Time Remaining");
-        assertTrue(timeRemaining.matches("\\d+h \\d+m"),
-            "Time remaining should be in format 'Xh Ym', got: " + timeRemaining);
+        // Fixed clock at 14:00, end 16:00
+        assertEquals("2h 0m", data.get("Time Remaining"));
     }
     
     @Test
@@ -213,21 +215,13 @@ public class KeepAliveTimerTest {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
             "Test skipped in headless environment - KeepAliveTimer requires display access");
             
-        // Pick a deterministic past/equal time in the same day to avoid midnight wrap ambiguity.
-        LocalTime now = LocalTime.now();
-        LocalTime pastEndTime;
-        if (now.getHour() == 0) {
-            // At midnight hour, using current hour keeps this <= now and avoids wrapping to previous day.
-            pastEndTime = LocalTime.of(0, now.getMinute());
-        } else {
-            pastEndTime = LocalTime.of(now.getHour() - 1, now.getMinute());
-        }
-        KeepAliveTimer timer = new KeepAliveTimer(30000, pastEndTime);
+        // Fixed clock at 14:00, end 13:00: finished for today, so the time can't drift past midnight mid-test.
+        KeepAliveTimer timer = new KeepAliveTimer(30000, LocalTime.of(13, 0), FIXED_14_00);
         
         Map<String, String> data = timer.getDashboardData();
         
         assertNotNull(data);
-        assertEquals("Completed - Restarting...", data.get("Time Remaining"));
+        assertEquals("Completed - resumes on next activity", data.get("Time Remaining"));
     }
 
     @Test
@@ -274,6 +268,105 @@ public class KeepAliveTimerTest {
 
         timer.setDelaySecondsFromString("oops");
         assertEquals("45s", timer.getDashboardData().get("Delay"));
+
+        // Above Robot.delay's 60 s limit is fine now
+        timer.setDelaySecondsFromString("120");
+        assertEquals("120s", timer.getDashboardData().get("Delay"));
+
+        timer.setDelaySecondsFromString("3601");
+        assertEquals("120s", timer.getDashboardData().get("Delay"));
+
+        timer.setDelaySecondsFromString("99999999999");
+        assertEquals("120s", timer.getDashboardData().get("Delay"));
+
+        timer.setDelaySecondsFromString("-5");
+        assertEquals("120s", timer.getDashboardData().get("Delay"));
+    }
+
+    @Test
+    public void testStopTimerEndsRunningThreadWithLongDelay() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
+            "Test skipped in headless environment - KeepAliveTimer requires display access");
+
+        // 120 s delay used to crash Robot.delay; a fixed clock keeps the deadline 2 h away, so it stays ACTIVE.
+        // No mouse move happens in-test because the first move is 120 s away.
+        KeepAliveTimer running = new KeepAliveTimer(120_000, LocalTime.of(16, 0), FIXED_14_00);
+        Thread thread = new Thread(running::run);
+        thread.start();
+
+        awaitCondition(running::isRunning, 3000);
+        assertTrue(running.getDashboardData().get("Status").contains("Active"));
+
+        running.stopTimer();
+        thread.join(3000);
+        assertFalse(thread.isAlive(), "Timer thread should exit within about a second of stopTimer()");
+        assertEquals(KeepAliveTimer.State.STOPPED, running.getState());
+    }
+
+    @Test
+    public void testPastEndTimeGoesToWaitingWithoutMovingMouse() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
+            "Test skipped in headless environment - KeepAliveTimer requires display access");
+
+        KeepAliveTimer timer = new KeepAliveTimer(30000, LocalTime.of(13, 0), FIXED_14_00);
+        Thread thread = new Thread(timer::run);
+        thread.start();
+
+        awaitCondition(() -> timer.getState() == KeepAliveTimer.State.WAITING, 3000);
+        assertFalse(timer.isRunning());
+        assertTrue(timer.getDashboardData().get("Status").contains("Waiting for activity"));
+
+        timer.stopTimer();
+        thread.join(3000);
+        assertFalse(thread.isAlive());
+    }
+
+    // --- resolveDeadline: pure logic, runs headless too ---
+
+    @Test
+    public void testResolveDeadlineLaterToday() {
+        assertEquals(LocalDateTime.of(2026, 12, 2, 18, 30),
+            KeepAliveTimer.resolveDeadline(LocalDateTime.of(2026, 12, 2, 10, 0), LocalTime.of(18, 30)));
+    }
+
+    @Test
+    public void testResolveDeadlineOvernightEndTimeIsTomorrow() {
+        assertEquals(LocalDateTime.of(2026, 12, 3, 1, 0),
+            KeepAliveTimer.resolveDeadline(LocalDateTime.of(2026, 12, 2, 23, 0), LocalTime.of(1, 0)));
+    }
+
+    @Test
+    public void testResolveDeadlineRecentlyPassedIsFinishedToday() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 2, 19, 0);
+        LocalDateTime deadline = KeepAliveTimer.resolveDeadline(now, LocalTime.of(18, 30));
+        assertEquals(LocalDateTime.of(2026, 12, 2, 18, 30), deadline);
+        assertFalse(deadline.isAfter(now));
+    }
+
+    @Test
+    public void testResolveDeadlineJustAfterMidnight() {
+        assertEquals(LocalDateTime.of(2026, 12, 2, 23, 30),
+            KeepAliveTimer.resolveDeadline(LocalDateTime.of(2026, 12, 2, 0, 30), LocalTime.of(23, 30)));
+    }
+
+    @Test
+    public void testResolveDeadlineTwelveHourBoundary() {
+        // Exactly 12 h past still counts as today (finished); one second more rolls to tomorrow.
+        assertEquals(LocalDateTime.of(2026, 12, 2, 6, 0),
+            KeepAliveTimer.resolveDeadline(LocalDateTime.of(2026, 12, 2, 18, 0), LocalTime.of(6, 0)));
+        assertEquals(LocalDateTime.of(2026, 12, 3, 6, 0),
+            KeepAliveTimer.resolveDeadline(LocalDateTime.of(2026, 12, 2, 18, 0, 1), LocalTime.of(6, 0)));
+    }
+
+    private static void awaitCondition(java.util.function.BooleanSupplier condition, long timeoutMillis)
+            throws InterruptedException {
+        long end = System.currentTimeMillis() + timeoutMillis;
+        while (!condition.getAsBoolean()) {
+            if (System.currentTimeMillis() > end) {
+                fail("Condition not met within " + timeoutMillis + " ms");
+            }
+            Thread.sleep(20);
+        }
     }
     
     @Test
